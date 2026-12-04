@@ -1,7 +1,7 @@
 # EasyPins Mod for Valheim
 
 ## Description
-**EasyPins** is a quality of life mod that allows you to pin pickable items in an easy way. No need to open the map to place a pin. Just point at the pickable item and press the shortcut key that comes up in the hover text. **Default [F8]** (Configurable). It's that easy.
+**EasyPins** is a quality of life mod that allows you to pin pickable items and mineable resources in an easy way. No need to open the map to place a pin. Just point at the pickable item or the ore vein and press the shortcut key that comes up in the hover text. **Default [F8]** (Configurable). It's that easy.
 
 ---
 
@@ -10,16 +10,52 @@
 ---
 
 ## More details
-**EasyPins** currently uses the item's name that is displayed when hovering over it as the pin text (See planned features).
+**EasyPins** uses the item's name that is displayed when hovering over it as the pin text (See planned features).
 Placing of multiple pins on the same item will be prevented.
 A configuration file will be created at first startup : BepInEx/config/**RCGaming.EasyPins.cfg**.
+
+---
+
+## Supported targets
+
+| Target | Pin position | Notes |
+| --- | --- | --- |
+| Pickables (thistle, mushrooms, berries, ...) | The item itself | Never pins the same item twice. |
+| Mineable resources (copper, tin, silver, obsidian, rock formations, ...) | Centre of the whole deposit | One pin per deposit, no matter which part of it you point at. |
+
+Mineables are not pickables in the game's own code, so they are resolved separately and their
+hover text gets the same **[hotkey] Map** hint that pickables have. Detection is structural rather
+than tied to a prefab name: an object counts as a resource node when it carries the game's
+`Destructible` component (which is how ore deposits are built since the 1.0 update, together with
+`DropOnDestroyed` and `HoverText`) or the older `MineRock5` / `MineRock` components.
+
+Two things worth knowing about mineable detection:
+
+- The game's own hover detection only reports what you are pointing at when the surface is within
+  5 m of your eyes. EasyPins does its own aim raycast on top of that, so you can pin a large
+  deposit (or a tree, or a rock) from up to **MaxPinDistance** (default 10 m) instead.
+- Ore veins that are still buried (silver in particular) are hidden behind terrain, so the aim ray
+  hits the ground instead of the vein. In that case EasyPins pins the closest mineable within
+  **MineableSearchRadius** (default 6 m) of the spot you aimed at. Set that to `0` to disable it.
+
+---
+
+## Configuration
+
+| Section | Key | Default | Meaning |
+| --- | --- | --- | --- |
+| Hotkeys | `HotKey` | `F8` | Key that places the pin for the hovered object. |
+| General | `ModEnabled` | `true` | Enable or disable the mod. |
+| General | `EnableMineables` | `true` | Also allow pinning ore veins and other large mineables. |
+| General | `MaxPinDistance` | `10` | Maximum distance (meters) between you and the spot you are pinning. |
+| General | `MineableSearchRadius` | `6` | Radius (meters) used to find a mineable hidden behind the point you aimed at. `0` disables it. |
 
 ---
 
 ## Planned features
 
 - **Custom pin names**: A list to map an item's name to a custom name provided in the configuration file.
-- **Mineable resources**: Extending the functionality to "EasyPin" mineable resources and other points of interest.
+- **More points of interest**: Extending the functionality beyond pickables and mineables.
 
 ---
 
