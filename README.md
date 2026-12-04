@@ -22,12 +22,20 @@ A configuration file will be created at first startup : BepInEx/config/**RCGamin
 | --- | --- | --- |
 | Pickables (thistle, mushrooms, berries, ...) | The item itself | Never pins the same item twice. |
 | Mineable resources (copper, tin, silver, obsidian, rock formations, ...) | Centre of the whole deposit | One pin per deposit, no matter which part of it you point at. |
+| Dungeons and caves (sunken crypts, burial chambers, caves, frost caves, ...) | The location's own position | One pin per location; named after what the game calls it ("Sunken Crypt", ...). |
 
 Mineables are not pickables in the game's own code, so they are resolved separately and their
 hover text gets the same **[hotkey] Map** hint that pickables have. Detection is structural rather
 than tied to a prefab name: an object counts as a resource node when it carries the game's
 `Destructible` component (which is how ore deposits are built since the 1.0 update, together with
 `DropOnDestroyed` and `HoverText`) or the older `MineRock5` / `MineRock` components.
+
+Dungeons and caves are not one shared object in the game: the sunken crypt hatch is a `Door` with a
+key requirement, the "enter" interaction is a `Teleport`, and cave mouths are plain walk-in
+triggers. What they do share is a `Location` with an interior (`m_hasInterior`), which is what
+EasyPins keys on — so aiming at the entrance, the door, or the terrain of a cave pins that cave.
+The name comes from the location's own discover label, falling back to its prefab name, and can be
+renamed with `F9` like anything else.
 
 Two things worth knowing about mineable detection:
 
@@ -50,6 +58,7 @@ Two things worth knowing about mineable detection:
 | General | `EnableMineables` | `true` | Also allow pinning ore veins and other large mineables. |
 | General | `MaxPinDistance` | `10` | Maximum distance (meters) between you and the spot you are pinning. |
 | General | `MineableSearchRadius` | `6` | Radius (meters) used to find a mineable hidden behind the point you aimed at. `0` disables it. |
+| General | `EnableDungeons` | `true` | Also allow pinning dungeon and cave entrances. |
 
 ---
 
@@ -80,7 +89,7 @@ name", so deleting a line is a valid way to reset an item.
 
 ## Planned features
 
-- **More points of interest**: Extending the functionality beyond pickables and mineables.
+- **More points of interest**: Extending the functionality beyond pickables, mineables and dungeons.
 
 ---
 

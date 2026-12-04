@@ -13,7 +13,7 @@ namespace RCGaming
     {
         public const string PluginGUID = "RCGaming.EasyPins";
         public const string PluginName = "EasyPins";
-        public const string PluginVersion = "1.4.0";
+        public const string PluginVersion = "1.5.0";
 
         /// <summary>How far the aim ray used by the fallback detection travels.</summary>
         private const float aimRayDistance = 100f;
@@ -25,12 +25,17 @@ namespace RCGaming
         private const float mineablePinSpacingMin = 3.0f;
         private const float mineablePinSpacingMax = 15.0f;
 
+        /// <summary>Clamp range for the "one pin per dungeon/cave" spacing.</summary>
+        private const float cavePinSpacingMin = 6.0f;
+        private const float cavePinSpacingMax = 25.0f;
+
         public static ConfigEntry<KeyCode> configMapKey;
         public static ConfigEntry<KeyCode> configRenameKey;
         private static ConfigEntry<bool> modEnabled;
         private static ConfigEntry<bool> enableMineables;
         private static ConfigEntry<float> maxPinDistance;
         private static ConfigEntry<float> mineableSearchRadius;
+        private static ConfigEntry<bool> enableDungeons;
 
         private static readonly RaycastHit[] aimHits = new RaycastHit[64];
         private static readonly Collider[] overlapColliders = new Collider[128];
@@ -124,6 +129,11 @@ namespace RCGaming
             get { return enableMineables != null && enableMineables.Value; }
         }
 
+        internal static bool DungeonsEnabled
+        {
+            get { return enableDungeons != null && enableDungeons.Value; }
+        }
+
         private void Awake()
         {
             s_instance = this;
@@ -138,6 +148,8 @@ namespace RCGaming
                 "Also allow pinning mineable resources such as ore veins and large rock formations.");
             maxPinDistance = Config.Bind("General", "MaxPinDistance", 10f,
                 "Maximum distance (in meters) between you and the spot you are pinning.");
+            enableDungeons = Config.Bind("General", "EnableDungeons", true,
+                "Also allow pinning dungeon and cave entrances (sunken crypts, burial chambers, caves, ...).");
             mineableSearchRadius = Config.Bind("General", "MineableSearchRadius", 6f,
                 "When you aim at terrain instead of a mineable (for example a silver vein that is still " +
                 "buried), pin the closest mineable within this radius. Set to 0 to disable.");
@@ -308,26 +320,111 @@ namespace RCGaming
                 if (Vector3.Distance(player.transform.position, hit.point) > range) continue;
 
                 Hoverable hoverable = collider.GetComponentInParent<Hoverable>();
+                if (hoverable != null && TryCreateTarget(hoverable, out target)) return true;
+
+                // We hit plain world geometry (terrain, static solids). A mineable may be hiding
+                // right behind it, so look around the impact point first: aiming at the ground
+                // should prefer an ore deposit over the cave the ground happens to be part of.
+                if (hoverable == null && MineablesEnabled && TryFindNearbyMineable(hit.point, out target)) return true;
+
+                // A crypt door, a cave mouth or the terrain around one: dungeons and caves are
+                // identified by the location containing the impact point.
+                if (TryCreateCaveTarget(hit.point, out target)) return true;
+
                 if (hoverable != null)
                 {
-                    // Something known: never look past it.
-                    if (TryCreateTarget(hoverable, out target)) return true;
                     LogInfo("Aim ray hit " + DescribeObject(collider.gameObject) +
                             " (Hoverable " + hoverable.GetType().Name + " is not a supported type)");
-                    return false;
+                }
+                else
+                {
+                    LogInfo("Aim ray hit " + DescribeObject(collider.gameObject) +
+                            " and no mineable was within " + mineableSearchRadius.Value + " m of it");
                 }
 
-                // We hit plain world geometry (terrain, static solids). A mineable may be
-                // hiding right behind it, so look around the impact point.
-                if (!MineablesEnabled) return false;
-                if (TryFindNearbyMineable(hit.point, out target)) return true;
-
-                LogInfo("Aim ray hit " + DescribeObject(collider.gameObject) +
-                        " and no mineable was within " + mineableSearchRadius.Value + " m of it");
                 return false;
             }
 
             return false;
+        }
+
+        /// <summary>
+        /// Dungeons and caves are not a single shared component: the crypt hatch is a Door with a
+        /// key requirement, the "enter" interaction is a Teleport, and cave mouths are walk-in
+        /// triggers. What they all share is a Location with m_hasInterior set, which the game also
+        /// uses for the "You discovered ..." message, so that is what gets pinned here.
+        /// </summary>
+        private static bool TryCreateCaveTarget(Vector3 point, out PinTarget target)
+        {
+            target = null;
+            if (!DungeonsEnabled) return false;
+
+            Location location = Location.GetLocation(point);
+            if (location == null || !location.m_hasInterior) return false;
+
+            target = new PinTarget
+            {
+                Key = "location:" + GetObjectKey(location.gameObject),
+                DefaultName = GetLocationName(location),
+                Position = location.transform.position,
+                Spacing = Mathf.Clamp(location.GetMaxRadius() * 0.5f, cavePinSpacingMin, cavePinSpacingMax)
+            };
+
+            LogDebug("Cave/dungeon target: " + DescribeObject(location.gameObject));
+            return true;
+        }
+
+        /// <summary>True when the object belongs to a place with an interior (crypt, cave, ...).</summary>
+        internal static bool IsCaveEntrance(Component component)
+        {
+            if (component == null || !ModEnabled || !DungeonsEnabled) return false;
+
+            Location location = Location.GetLocation(component.transform.position);
+            return location != null && location.m_hasInterior;
+        }
+
+        private static string GetLocationName(Location location)
+        {
+            string label = location.m_discoverLabel;
+            if (!string.IsNullOrEmpty(label))
+            {
+                // The label is normally a localization key such as "$location_sunkencrypt".
+                string localized = Localization.instance != null
+                    ? Localization.instance.Localize(label)
+                    : label;
+
+                if (!string.IsNullOrEmpty(localized) && !localized.StartsWith("$"))
+                {
+                    return localized.Trim();
+                }
+            }
+
+            // No translated label: fall back to the prefab name, e.g. "SunkenCrypt".
+            return Humanize(GetObjectKey(location.gameObject));
+        }
+
+        /// <summary>Turns "SunkenCrypt" into "Sunken Crypt" for names taken from prefabs.</summary>
+        private static string Humanize(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return string.Empty;
+
+            System.Text.StringBuilder sb = new System.Text.StringBuilder(name.Length + 8);
+            for (int i = 0; i < name.Length; i++)
+            {
+                char c = name[i];
+                if (c == '_')
+                {
+                    sb.Append(' ');
+                    continue;
+                }
+                if (i > 0 && char.IsUpper(c) && char.IsLower(name[i - 1]) && sb.Length > 0 && sb[sb.Length - 1] != ' ')
+                {
+                    sb.Append(' ');
+                }
+                sb.Append(c);
+            }
+
+            return sb.ToString().Trim();
         }
 
         private static bool TryFindNearbyMineable(Vector3 point, out PinTarget target)
@@ -638,16 +735,25 @@ namespace RCGaming
             player.Message(MessageHud.MessageType.TopLeft, $"Pin `{target.Name}` added!");
         }
 
+        /// <summary>Which optional feature a hovered object belongs to.</summary>
+        internal enum HintKind
+        {
+            Pickable,
+            Mineable,
+            Cave
+        }
+
         /// <summary>
         /// Appends the hotkey hint to the game's hover text. Mineables implement Hoverable
         /// directly (they are not Pickable), so their hover text has to be patched separately.
         /// </summary>
-        internal static void AppendPinHint(ref string hoverText, bool mineable)
+        internal static void AppendPinHint(ref string hoverText, HintKind kind)
         {
             if (string.IsNullOrEmpty(hoverText)) return;
             if (configMapKey == null) return;
             if (!ModEnabled) return;
-            if (mineable && !MineablesEnabled) return;
+            if (kind == HintKind.Mineable && !MineablesEnabled) return;
+            if (kind == HintKind.Cave && !DungeonsEnabled) return;
 
             hoverText = hoverText + $"\n[<color=yellow>{configMapKey.Value}</color>] Map";
 
@@ -663,7 +769,7 @@ namespace RCGaming
     {
         public static void Postfix(ref string __result)
         {
-            EasyPins.AppendPinHint(ref __result, false);
+            EasyPins.AppendPinHint(ref __result, EasyPins.HintKind.Pickable);
         }
     }
 
@@ -672,7 +778,7 @@ namespace RCGaming
     {
         public static void Postfix(ref string __result)
         {
-            EasyPins.AppendPinHint(ref __result, true);
+            EasyPins.AppendPinHint(ref __result, EasyPins.HintKind.Mineable);
         }
     }
 
@@ -685,7 +791,31 @@ namespace RCGaming
             // hint when this object really is a mineable resource node.
             if (!EasyPins.IsResourceNode(__instance)) return;
 
-            EasyPins.AppendPinHint(ref __result, true);
+            EasyPins.AppendPinHint(ref __result, EasyPins.HintKind.Mineable);
+        }
+    }
+
+    [HarmonyPatch(typeof(Door), nameof(Door.GetHoverText))]
+    public static class DoorGetHoverTextPatch
+    {
+        public static void Postfix(Door __instance, ref string __result)
+        {
+            // Doors are everywhere; only the ones belonging to a place with an interior
+            // (sunken crypt hatch, ...) are interesting for pinning.
+            if (!EasyPins.IsCaveEntrance(__instance)) return;
+
+            EasyPins.AppendPinHint(ref __result, EasyPins.HintKind.Cave);
+        }
+    }
+
+    [HarmonyPatch(typeof(Teleport), nameof(Teleport.GetHoverText))]
+    public static class TeleportGetHoverTextPatch
+    {
+        public static void Postfix(Teleport __instance, ref string __result)
+        {
+            if (!EasyPins.IsCaveEntrance(__instance)) return;
+
+            EasyPins.AppendPinHint(ref __result, EasyPins.HintKind.Cave);
         }
     }
 
@@ -694,7 +824,7 @@ namespace RCGaming
     {
         public static void Postfix(ref string __result)
         {
-            EasyPins.AppendPinHint(ref __result, true);
+            EasyPins.AppendPinHint(ref __result, EasyPins.HintKind.Mineable);
         }
     }
 }
