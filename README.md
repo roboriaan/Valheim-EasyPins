@@ -66,6 +66,56 @@ Two things worth knowing about mineable detection:
 
 ---
 
+### Building
+The project references the game's own assemblies. By default it looks for Valheim at
+`D:\SteamLibrary\steamapps\common\Valheim`; point it somewhere else by passing the install
+directory to MSBuild:
+
+```
+msbuild EasyPins.csproj /p:ValheimDir="C:\Program Files (x86)\Steam\steamapps\common\Valheim"
+```
+
+#### Linux / macOS
+
+`dotnet build` alone cannot build this project outside Windows, because it targets .NET
+Framework 4.8 and needs the BepInEx assemblies. Use the helper script instead:
+
+```
+./build.sh                      # finds Valheim through Steam, builds Debug
+./build.sh -c Release           # Release build
+./build.sh --install            # build and copy EasyPins.dll into BepInEx/plugins
+./build.sh --install-bepinex    # unpack BepInEx into the game folder (Steam launch option below)
+```
+
+It needs `dotnet` (SDK 6+), `curl` and `unzip`. On the first run it downloads BepInEx
+`5.4.23.6` and the .NET Framework 4.8 reference assemblies once into `.tools/` (git-ignored), so
+subsequent builds are offline and fast. The output is `bin/<Configuration>/EasyPins.dll` — only the
+plugin is produced, the game's own assemblies are not copied because all references are
+`Private=false`.
+
+Options: `--valheim-dir`, `--bepinex-core`, `--net48-refs`, `--configuration`, `--help`.
+
+#### Running it on Linux
+
+1. If BepInEx is not installed yet: `./build.sh --install-bepinex`. It unpacks BepInEx
+   (UnityDoorstop `run_bepinex.sh`) into the game folder **and** fills in the game executable in
+   that script, so it no longer complains about `executable_name`.
+2. Start the game in one of these ways:
+   - Steam → Valheim → Properties → Launch Options: `./run_bepinex.sh %command%` (recommended,
+     this also keeps the Steam API working), or
+   - from a terminal: `cd <valheim dir> && ./run_bepinex.sh`.
+3. Put the plugin in place with `./build.sh --install`, start the game, and press `F8` while
+   pointing at a pickable or an ore vein.
+
+BepInEx's log is `<valheim dir>/BepInEx/LogOutput.log`; it lists `RCGaming.EasyPins` when the mod
+loaded. Drop the DLL into `<valheim dir>/BepInEx/plugins` to update it.
+
+If Valheim refuses to start at all, check that the game is really the native Linux build
+(`<valheim dir>/valheim.x86_64`). With the Proton/Windows build you would need the Windows BepInEx
+and a `WINEDLLOVERRIDES="winhttp=n,b" %command%` launch option instead.
+
+---
+
 ## Requirements
 
 - [BepInExPack Valheim](https://thunderstore.io/c/valheim/p/denikson/BepInExPack_Valheim/)

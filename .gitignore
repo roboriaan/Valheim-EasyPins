@@ -32,3 +32,6 @@ _ReSharper*/
 [Tt]est[Rr]esult*
 .vs/
 *.lock.json 
+
+#Local decompiler toolchain and scratch build artifacts
+.tools/
