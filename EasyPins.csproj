@@ -97,6 +97,7 @@
     </Reference>
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="CustomPinNames.cs" />
     <Compile Include="EasyPins.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>

@@ -1,7 +1,7 @@
 # EasyPins Mod for Valheim
 
 ## Description
-**EasyPins** is a quality of life mod that allows you to pin pickable items and mineable resources in an easy way. No need to open the map to place a pin. Just point at the pickable item or the ore vein and press the shortcut key that comes up in the hover text. **Default [F8]** (Configurable). It's that easy.
+**EasyPins** is a quality of life mod that allows you to pin pickable items and mineable resources in an easy way. No need to open the map to place a pin. Just point at the pickable item or the ore vein and press the shortcut key that comes up in the hover text. **Default [F8]** (Configurable). Press **[F9]** to give that item a name of your own. It's that easy.
 
 ---
 
@@ -45,6 +45,7 @@ Two things worth knowing about mineable detection:
 | Section | Key | Default | Meaning |
 | --- | --- | --- | --- |
 | Hotkeys | `HotKey` | `F8` | Key that places the pin for the hovered object. |
+| Hotkeys | `RenameKey` | `F9` | Key that opens the custom pin name box for the hovered object. |
 | General | `ModEnabled` | `true` | Enable or disable the mod. |
 | General | `EnableMineables` | `true` | Also allow pinning ore veins and other large mineables. |
 | General | `MaxPinDistance` | `10` | Maximum distance (meters) between you and the spot you are pinning. |
@@ -52,9 +53,33 @@ Two things worth knowing about mineable detection:
 
 ---
 
+## Custom pin names
+
+Point at an item and press **[F9]** (configurable) to open a text box with the name the pin would
+get. Change it to anything up to **40 characters** and confirm; from then on `F8` uses that name for
+that item, everywhere:
+
+- names are stored per *item type*, so naming a tin deposit "Tin" names every tin deposit,
+- submitting the game's own name (or an empty box) removes the custom name again,
+- if a pin for that item is already on the map, renaming updates it too.
+
+Names are kept in `BepInEx/config/RCGaming.EasyPins.customnames.txt`, one `key<TAB>name` line per
+item, which you can edit by hand:
+
+```
+# Format: <item key><TAB><pin name>
+pickable:$item_thistle	Thistle field
+mine:MineRock_Tin	Tin by the shore
+```
+
+This file is deliberately separate from `RCGaming.EasyPins.cfg`: BepInEx owns and rewrites that
+file, while this is a list you may want to edit yourself. Missing lines simply mean "use the game's
+name", so deleting a line is a valid way to reset an item.
+
+---
+
 ## Planned features
 
-- **Custom pin names**: A list to map an item's name to a custom name provided in the configuration file.
 - **More points of interest**: Extending the functionality beyond pickables and mineables.
 
 ---

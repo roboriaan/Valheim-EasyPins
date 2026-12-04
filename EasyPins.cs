@@ -13,7 +13,7 @@ namespace RCGaming
     {
         public const string PluginGUID = "RCGaming.EasyPins";
         public const string PluginName = "EasyPins";
-        public const string PluginVersion = "1.3.0";
+        public const string PluginVersion = "1.4.0";
 
         /// <summary>How far the aim ray used by the fallback detection travels.</summary>
         private const float aimRayDistance = 100f;
@@ -26,6 +26,7 @@ namespace RCGaming
         private const float mineablePinSpacingMax = 15.0f;
 
         public static ConfigEntry<KeyCode> configMapKey;
+        public static ConfigEntry<KeyCode> configRenameKey;
         private static ConfigEntry<bool> modEnabled;
         private static ConfigEntry<bool> enableMineables;
         private static ConfigEntry<float> maxPinDistance;
@@ -44,9 +45,48 @@ namespace RCGaming
         /// </summary>
         private class PinTarget
         {
-            public string Name;
+            /// <summary>Stable identity of the item type, used to look up custom names.</summary>
+            public string Key;
+
+            /// <summary>Name the game itself shows for the item.</summary>
+            public string DefaultName;
+
             public Vector3 Position;
             public float Spacing;
+
+            /// <summary>Custom name when the player set one, otherwise the game's name.</summary>
+            public string Name
+            {
+                get { return CustomPinNames.Get(Key, DefaultName); }
+            }
+        }
+
+        /// <summary>Receiver for the game's text input panel when renaming a pin.</summary>
+        private class PinNameReceiver : TextReceiver
+        {
+            private readonly string key;
+            private readonly string defaultName;
+            private readonly string currentName;
+            private readonly PinTarget target;
+
+            internal PinNameReceiver(string key, string currentName, string defaultName, PinTarget target)
+            {
+                this.key = key;
+                this.currentName = currentName;
+                this.defaultName = defaultName;
+                this.target = target;
+            }
+
+            /// <summary>Prefills the input panel with the name currently in effect.</summary>
+            public string GetText()
+            {
+                return currentName;
+            }
+
+            public void SetText(string text)
+            {
+                EasyPins.ApplyCustomName(key, defaultName, target, text);
+            }
         }
 
         private class RaycastDistanceComparer : IComparer<RaycastHit>
@@ -59,14 +99,19 @@ namespace RCGaming
             }
         }
 
-        private static void LogInfo(string message)
+        internal static void LogInfo(string message)
         {
             if (s_instance != null) s_instance.Logger.LogInfo(message);
         }
 
-        private static void LogDebug(string message)
+        internal static void LogDebug(string message)
         {
             if (s_instance != null) s_instance.Logger.LogDebug(message);
+        }
+
+        internal static void LogWarning(string message)
+        {
+            if (s_instance != null) s_instance.Logger.LogWarning(message);
         }
 
         internal static bool ModEnabled
@@ -85,6 +130,8 @@ namespace RCGaming
 
             configMapKey = Config.Bind("Hotkeys", "HotKey", KeyCode.F8,
                 "Key to press to pin the pickable or mineable you are pointing at.");
+            configRenameKey = Config.Bind("Hotkeys", "RenameKey", KeyCode.F9,
+                "Key to press to give the item you are pointing at a custom pin name.");
             modEnabled = Config.Bind("General", "ModEnabled", true,
                 "Enable or disable the mod.");
             enableMineables = Config.Bind("General", "EnableMineables", true,
@@ -94,6 +141,8 @@ namespace RCGaming
             mineableSearchRadius = Config.Bind("General", "MineableSearchRadius", 6f,
                 "When you aim at terrain instead of a mineable (for example a silver vein that is still " +
                 "buried), pin the closest mineable within this radius. Set to 0 to disable.");
+
+            CustomPinNames.Load(Paths.ConfigPath);
 
             try
             {
@@ -109,18 +158,102 @@ namespace RCGaming
         {
             if (!ModEnabled) return;
 
-            if (!ZInput.GetKeyDown(configMapKey.Value)) return;
+            bool renamePressed = configRenameKey != null && ZInput.GetKeyDown(configRenameKey.Value);
+            bool mapPressed = configMapKey != null && ZInput.GetKeyDown(configMapKey.Value);
+            if (!renamePressed && !mapPressed) return;
 
-            // Don't steal the hotkey while the player is typing (chat, sign text, ...)
+            // Don't steal the hotkeys while the player is typing (chat, sign text, our own box, ...)
             if (IsTyping()) return;
 
             Player player = Player.m_localPlayer;
             if (player == null || player.IsDead()) return;
 
             PinTarget target;
-            if (!TryFindPinTarget(player, out target)) return;
+            if (!TryFindPinTarget(player, out target))
+            {
+                player.Message(MessageHud.MessageType.TopLeft, "Nothing pinable in front of you");
+                return;
+            }
+
+            if (renamePressed)
+            {
+                RequestCustomName(target);
+                return;
+            }
 
             AddTargetToMap(player, target);
+        }
+
+        /// <summary>Opens the game's text input so the player can name this item type.</summary>
+        private static void RequestCustomName(PinTarget target)
+        {
+            if (TextInput.instance == null || target == null) return;
+
+            PinNameReceiver receiver = new PinNameReceiver(target.Key, target.Name, target.DefaultName, target);
+            TextInput.instance.RequestText(receiver, "Pin name", CustomPinNames.MaxNameLength);
+        }
+
+        /// <summary>Called by the text input panel when the player submits a name.</summary>
+        private static void ApplyCustomName(string key, string defaultName, PinTarget target, string text)
+        {
+            Player player = Player.m_localPlayer;
+            string name = CustomPinNames.Sanitize(text);
+
+            // Empty input, or the game's own name, means "no custom name for this item".
+            if (name.Length == 0 || string.Equals(name, defaultName, StringComparison.OrdinalIgnoreCase))
+            {
+                CustomPinNames.Clear(key);
+                LogInfo("Custom pin name for " + key + " cleared (using \"" + defaultName + "\")");
+                RenamePinNear(target, defaultName);
+                if (player != null)
+                {
+                    player.Message(MessageHud.MessageType.TopLeft, $"Pin name reset to `{defaultName}`");
+                }
+                return;
+            }
+
+            CustomPinNames.Set(key, name);
+            LogInfo("Custom pin name for " + key + " set to \"" + name + "\"");
+
+            // Keep an already placed pin for this item in sync with the new name.
+            RenamePinNear(target, name);
+
+            if (player != null)
+            {
+                player.Message(MessageHud.MessageType.TopLeft, $"Pin name set to `{name}`");
+            }
+        }
+
+        /// <summary>
+        /// Renames the pin that is already on the map for the item we are looking at. Pins don't
+        /// remember which item produced them, so this uses the same position match as the
+        /// duplicate check: the pin we would have refused to place again.
+        /// </summary>
+        private static void RenamePinNear(PinTarget target, string name)
+        {
+            Minimap minimap = Minimap.instance;
+            if (minimap == null || target == null) return;
+
+            List<Minimap.PinData> pins = GetMinimapPins();
+            for (int i = pins.Count - 1; i >= 0; i--)
+            {
+                Minimap.PinData pin = pins[i];
+                if (pin == null) continue;
+                if (Vector2.Distance(new Vector2(pin.m_pos.x, pin.m_pos.z),
+                        new Vector2(target.Position.x, target.Position.z)) >= target.Spacing) continue;
+
+                // Re-create the pin so the map label picks up the new name.
+                Vector3 position = pin.m_pos;
+                Minimap.PinType type = pin.m_type;
+                bool save = pin.m_save;
+                bool isChecked = pin.m_checked;
+                long ownerId = pin.m_ownerID;
+                Splatform.PlatformUserID author = pin.m_author;
+
+                minimap.RemovePin(pin);
+                minimap.AddPin(position, type, name, save, isChecked, ownerId, author);
+                return;
+            }
         }
 
         private static bool IsTyping()
@@ -238,7 +371,8 @@ namespace RCGaming
             {
                 target = new PinTarget
                 {
-                    Name = GetDisplayName(hoverable),
+                    Key = "pickable:" + GetPickableKey(pickable),
+                    DefaultName = GetDisplayName(hoverable),
                     Position = pickable.transform.position,
                     Spacing = pickablePinSpacing
                 };
@@ -267,7 +401,8 @@ namespace RCGaming
 
                 target = new PinTarget
                 {
-                    Name = GetDisplayName(hoverable),
+                    Key = "mine:" + GetObjectKey(mineable.gameObject),
+                    DefaultName = GetDisplayName(hoverable),
                     Position = center,
                     Spacing = Mathf.Clamp(spacing, mineablePinSpacingMin, mineablePinSpacingMax)
                 };
@@ -365,6 +500,39 @@ namespace RCGaming
             }
 
             return sb.ToString();
+        }
+
+        /// <summary>
+        /// Identity of a pickable: the item's internal name ("$item_thistle"). It is stable across
+        /// languages and does not change when the hover text is patched.
+        /// </summary>
+        private static string GetPickableKey(Pickable pickable)
+        {
+            try
+            {
+                string hoverName = pickable.GetHoverName();
+                if (!string.IsNullOrEmpty(hoverName)) return hoverName;
+            }
+            catch (Exception)
+            {
+                // Fall through to the prefab name.
+            }
+
+            return GetObjectKey(pickable.gameObject);
+        }
+
+        /// <summary>Prefab name of a world instance, without Unity's "(Clone)" suffix.</summary>
+        private static string GetObjectKey(GameObject gameObject)
+        {
+            string name = gameObject != null ? gameObject.name : string.Empty;
+
+            const string cloneSuffix = "(Clone)";
+            if (name.EndsWith(cloneSuffix, StringComparison.Ordinal))
+            {
+                name = name.Substring(0, name.Length - cloneSuffix.Length);
+            }
+
+            return name.Trim();
         }
 
         private static string GetDisplayName(Hoverable hoverable)
@@ -474,13 +642,19 @@ namespace RCGaming
         /// Appends the hotkey hint to the game's hover text. Mineables implement Hoverable
         /// directly (they are not Pickable), so their hover text has to be patched separately.
         /// </summary>
-        internal static void AppendPinHint(ref string hoverText)
+        internal static void AppendPinHint(ref string hoverText, bool mineable)
         {
             if (string.IsNullOrEmpty(hoverText)) return;
             if (configMapKey == null) return;
-            if (!ModEnabled || !MineablesEnabled) return;
+            if (!ModEnabled) return;
+            if (mineable && !MineablesEnabled) return;
 
             hoverText = hoverText + $"\n[<color=yellow>{configMapKey.Value}</color>] Map";
+
+            if (configRenameKey != null)
+            {
+                hoverText = hoverText + $"\n[<color=yellow>{configRenameKey.Value}</color>] Rename";
+            }
         }
     }
 
@@ -489,10 +663,7 @@ namespace RCGaming
     {
         public static void Postfix(ref string __result)
         {
-            if (!EasyPins.ModEnabled || EasyPins.configMapKey == null) return;
-            if (string.IsNullOrEmpty(__result)) return;
-
-            __result = __result + $"\n[<color=yellow>{EasyPins.configMapKey.Value}</color>] Map";
+            EasyPins.AppendPinHint(ref __result, false);
         }
     }
 
@@ -501,7 +672,7 @@ namespace RCGaming
     {
         public static void Postfix(ref string __result)
         {
-            EasyPins.AppendPinHint(ref __result);
+            EasyPins.AppendPinHint(ref __result, true);
         }
     }
 
@@ -514,7 +685,7 @@ namespace RCGaming
             // hint when this object really is a mineable resource node.
             if (!EasyPins.IsResourceNode(__instance)) return;
 
-            EasyPins.AppendPinHint(ref __result);
+            EasyPins.AppendPinHint(ref __result, true);
         }
     }
 
@@ -523,7 +694,7 @@ namespace RCGaming
     {
         public static void Postfix(ref string __result)
         {
-            EasyPins.AppendPinHint(ref __result);
+            EasyPins.AppendPinHint(ref __result, true);
         }
     }
 }
